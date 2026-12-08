@@ -4,7 +4,12 @@ name: Construir Hoja Colmena (Android + Web)
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -14,10 +19,11 @@ jobs:
       - name: Descargar proyecto
         uses: actions/checkout@v4
 
-      - name: Configurar Node
+      - name: Configurar Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -26,7 +32,12 @@ jobs:
           java-version: '21'
 
       - name: Configurar Android SDK
-        uses: android-actions/setup-android@v3
+        uses: android-actions/setup-android@v4
+
+      - name: Instalar Android SDK 35
+        run: |
+          sdkmanager "platforms;android-35" "build-tools;35.0.0"
+          yes | sdkmanager --licenses
 
       - name: Instalar dependencias
         run: npm install
@@ -43,7 +54,7 @@ jobs:
       - name: Sincronizar Capacitor
         run: npx cap sync android
 
-      - name: Compilar APK debug
+      - name: Compilar APK
         working-directory: android
         run: ./gradlew assembleDebug
 
@@ -54,7 +65,7 @@ jobs:
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
-      - name: Publicar versión web PWA
+      - name: Publicar versión web
         uses: actions/upload-artifact@v4
         with:
           name: Hoja-Colmena-Web
