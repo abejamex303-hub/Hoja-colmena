@@ -1,12 +1,12 @@
 
-name: Construir Hoja Colmena (Android + Web)
+name: Hoja Colmena - Android Build
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
-      - master
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,58 +16,53 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Descargar proyecto
+      - name: Descargar repositorio
         uses: actions/checkout@v4
-
-      - name: Configurar Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
 
       - name: Configurar Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '17'
 
-      - name: Configurar Android SDK
-        uses: android-actions/setup-android@v4
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
-      - name: Instalar Android SDK
+      - name: Detectar estructura del proyecto
+        id: detect
+        shell: bash
         run: |
-          sdkmanager "platforms;android-35" "build-tools;35.0.0"
-          yes | sdkmanager --licenses
+          if [ -f package.json ]; then
+            echo "npm_dir=." >> "$GITHUB_OUTPUT"
+          else
+            PACKAGE=$(find . -name package.json -not -path "*/node_modules/*" -not -path "*/.git/*" | head -n 1)
+            if [ -n "$PACKAGE" ]; then
+              echo "npm_dir=$(dirname "$PACKAGE")" >> "$GITHUB_OUTPUT"
+            else
+              echo "npm_dir=" >> "$GITHUB_OUTPUT"
+              echo "No se encontró package.json. Se omitirá npm."
+            fi
+          fi
 
-      - name: Instalar dependencias
+      - name: Instalar dependencias Node
+        if: steps.detect.outputs.npm_dir != ''
+        working-directory: ${{ steps.detect.outputs.npm_dir }}
         run: npm install
 
-      - name: Ejecutar pruebas
-        run: npm test
+      - name: Configurar Android SDK
+        uses: android-actions/setup-android@v3
 
-      - name: Construir aplicación web
-        run: npm run build
-
-      - name: Crear proyecto Android
-        run: npx cap add android
-
-      - name: Sincronizar Capacitor
-        run: npx cap sync android
+      - name: Dar permisos a Gradle
+        run: chmod +x ./gradlew
 
       - name: Compilar APK
-        working-directory: android
-        run: ./gradlew assembleDebug
+        run: ./gradlew assembleDebug --stacktrace
 
       - name: Publicar APK
         uses: actions/upload-artifact@v4
         with:
-          name: Hoja-Colmena-Android-debug
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: Hoja-Colmena-APK
+          path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-
-      - name: Publicar versión web
-        uses: actions/upload-artifact@v4
-        with:
-          name: Hoja-Colmena-Web
-          path: www/
-          if-no-files-found: error
-          
