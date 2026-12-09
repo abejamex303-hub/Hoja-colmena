@@ -1,0 +1,12 @@
+{
+	"appId": "com.hojacolmena.app",
+	"appName": "Hoja Colmena",
+	"webDir": "www",
+	"bundledWebRuntime": false,
+	"server": {
+		"androidScheme": "https"
+	},
+	"android": {
+		"adjustMarginsForEdgeToEdge": "force"
+	}
+}
