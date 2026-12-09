@@ -1,0 +1,51 @@
+name: Construir Hoja Colmena (Android + Web)
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar proyecto
+        uses: actions/checkout@v4
+      - name: Configurar Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Configurar Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Preparar Android SDK
+        run: |
+          SDKM="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$SDKM" --licenses > /dev/null || true
+          "$SDKM" "platforms;android-35" "build-tools;35.0.0"
+      - name: Instalar dependencias
+        run: npm install
+      - name: Pruebas
+        run: npm test
+      - name: Construir aplicación web
+        run: npm run build
+      - name: Crear proyecto Android
+        run: npx cap add android
+      - name: Sincronizar Capacitor
+        run: npx cap sync android
+      - name: Compilar APK debug
+        working-directory: android
+        run: ./gradlew assembleDebug
+      - name: Publicar APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoja-Colmena-Android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+      - name: Publicar versión web PWA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoja-Colmena-Web
+          path: www/
+          if-no-files-found: error
