@@ -1,3 +1,4 @@
+# Workflow de compilación para la estructura actual del repositorio.
 name: Construir Hoja Colmena (Web + Android)
 
 on:
