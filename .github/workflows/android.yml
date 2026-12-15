@@ -1,18 +1,24 @@
-name: Compilar Hoja Colmena
+name: Construir Hoja Colmena (Web + Android)
 
 on:
-  workflow_dispatch:
   push:
-    branches:
-      - main
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
       - name: Descargar repositorio
         uses: actions/checkout@v4
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
 
       - name: Configurar Java
         uses: actions/setup-java@v4
@@ -20,14 +26,42 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Dar permisos a Gradle
-        run: chmod +x gradlew
+      - name: Instalar dependencias
+        run: npm install --no-audit --no-fund
 
-      - name: Compilar APK
-        run: ./gradlew assembleDebug --stacktrace
+      - name: Ejecutar pruebas
+        run: npm test
+
+      - name: Construir aplicación web
+        run: npm run build
+
+      - name: Crear proyecto Android de Capacitor
+        run: |
+          if [ ! -d android ]; then
+            npx cap add android
+          fi
+
+      - name: Sincronizar plugins y archivos Android
+        run: npx cap sync android
+
+      - name: Compilar APK debug
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Guardar APK
         uses: actions/upload-artifact@v4
         with:
-          name: Hoja-Colmena-APK
-          path: app/build/outputs/apk/debug/*.apk
+          name: Hoja-Colmena-Android-debug
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Guardar versión web
+        uses: actions/upload-artifact@v4
+        with:
+          name: Hoja-Colmena-Web
+          path: www/
+          if-no-files-found: error
+          retention-days: 14

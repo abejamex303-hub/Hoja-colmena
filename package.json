@@ -5,9 +5,9 @@
   "description": "Hoja de cálculo offline-first para web y Android",
   "type": "module",
   "scripts": {
-    "build": "node scripts/build.mjs && esbuild src/app.js --bundle --format=esm --target=es2020 --outfile=www/app.bundle.js",
-    "dev": "node scripts/serve.mjs",
-    "test": "node src/core/formulas.test.mjs && node src/core/xlsx.test.mjs",
+    "build": "node build.mjs && esbuild app.js --bundle --format=esm --platform=browser --target=es2020 --outfile=www/app.bundle.js",
+    "dev": "npm run build && node serve.mjs",
+    "test": "node formulas.test.mjs && node xlsx.test.mjs",
     "android:add": "npx cap add android",
     "android:sync": "npm run build && npx cap sync android",
     "android:open": "npx cap open android"

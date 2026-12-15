@@ -142,19 +142,19 @@ Hoja-Colmena/
 ├── index.html
 ├── package.json
 ├── capacitor.config.json
-├── public/              # manifest, icono y service worker
-├── scripts/             # build y servidor local
-└── src/
-    ├── app.js            # interfaz y acciones
-    ├── styles.css        # identidad visual y responsive
-    └── core/
-        ├── formulas.js     # referencias y evaluación de fórmulas
-        ├── storage.js      # IndexedDB + fallback local
-        ├── fonts.js        # catálogo de fuentes, alternativas CSS y utilidades
-        ├── xlsx-reader.js  # lee estilos de celda del paquete XLSX
-        ├── xlsx-writer.js  # escribe XLSX con estilos, fórmulas y celdas combinadas
-        ├── zip.js          # lector/escritor ZIP sin dependencias
-        └── xml.js          # analizador XML mínimo
+├── app.js                 # interfaz y acciones
+├── styles.css             # identidad visual y responsive
+├── build.mjs              # prepara la carpeta www
+├── serve.mjs              # servidor local de desarrollo
+├── formulas.js            # referencias y evaluación de fórmulas
+├── storage.js             # IndexedDB + fallback local
+├── fonts.js               # catálogo de fuentes y utilidades
+├── xlsx-reader.js         # lectura de estilos XLSX
+├── xlsx-writer.js         # escritura XLSX con estilos y fórmulas
+├── zip.js                 # lector/escritor ZIP
+├── xml.js                 # analizador XML mínimo
+├── formulas.test.mjs      # pruebas del motor de fórmulas
+└── xlsx.test.mjs          # pruebas XLSX, estilos, ZIP y XML
 ```
 
 ## Licencias de dependencias
