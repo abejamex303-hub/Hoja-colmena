@@ -18,17 +18,34 @@ const blankBook=(name='Libro sin título')=>({id:uid(),name,activeSheetId:null,s
 let book=blankBook(),sheet=null,selected='A1',zoom=100,history=[],future=[],fileHandle=null,saveTimer=null,toastTimer=null,renderQueued=false,savedBooks=[];
 let filterState=null;
 let originalXlsxParser=null,originalXlsxWorkbook=null,originalXlsxBytes=null;
+let originalXlsxViewStatus='Todavía no se ha cargado un XLSX',originalXlsxViewWarned=false;
+function updateOriginalViewMeta(){
+ const meta=$('bookMeta');
+ if(meta&&book?.sourceXlsxBytes)meta.textContent=book.sheets.length+' hoja(s) · '+originalXlsxViewStatus;
+}
 async function prepareOriginalXlsxView(){
-  const bytes=book?.sourceXlsxBytes;
-  if(!(bytes instanceof Uint8Array)){originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;return false;}
-  if(originalXlsxBytes===bytes&&originalXlsxWorkbook)return true;
-  try{
-    const parser=new XlsxParser();
-    const buffer=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
-    const parsed=await parser.readFile(buffer,{dense:true,styles:true,drawings:true,skipHiddenRows:false});
-    originalXlsxParser=parser;originalXlsxWorkbook=parsed;originalXlsxBytes=bytes;
-    return true;
-  }catch(error){console.warn('No se pudo preparar la vista fiel del XLSX:',error);originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;return false;}
+ const bytes=book?.sourceXlsxBytes;
+ if(!(bytes instanceof Uint8Array)){originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;originalXlsxViewStatus='No se encontraron los bytes originales del XLSX';updateOriginalViewMeta();return false;}
+ if(originalXlsxBytes===bytes&&originalXlsxWorkbook)return true;
+ originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;originalXlsxViewStatus='Leyendo estructura original…';updateOriginalViewMeta();
+ try{
+  const parser=new XlsxParser();
+  const buffer=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+  const parsed=await parser.readFile(buffer,{dense:true,styles:true,drawings:true,skipHiddenRows:false});
+  if(!parsed||!Array.isArray(parsed.workSheets)||!parsed.workSheets.length)throw new Error('El lector no encontró hojas dentro del XLSX.');
+  const names=parsed.workSheets.map(item=>item?.name).filter(Boolean);
+  if(!names.length)throw new Error('El XLSX se leyó, pero no se detectaron nombres de hojas.');
+  originalXlsxParser=parser;originalXlsxWorkbook=parsed;originalXlsxBytes=bytes;
+  const drawings=parsed.workSheets.reduce((n,item)=>n+(Array.isArray(item.drawings)?item.drawings.length:0),0);
+  originalXlsxViewStatus='Lector listo · '+names.length+' hoja(s) · '+drawings+' objeto(s) gráfico(s)/imagen(es)';
+  originalXlsxViewWarned=false;updateOriginalViewMeta();
+  console.info('[Hoja Colmena] Vista XLSX preparada',{bytes:bytes.byteLength,sheets:names,drawings});
+  return true;
+ }catch(error){
+  originalXlsxViewStatus='No se pudo leer el XLSX · '+(error?.name||'Error')+': '+(error?.message||String(error));
+  console.error('[Hoja Colmena] Falló el lector XLSX:',error);
+  originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;updateOriginalViewMeta();return false;
+ }
 }
 
 function ensureOption(select,value,groupLabel){const v=String(value);if([...select.options].some(o=>o.value===v))return;const o=document.createElement('option');o.value=v;o.textContent=v;if(groupLabel){let g=select.querySelector('optgroup[data-extra]');if(!g){g=document.createElement('optgroup');g.label=groupLabel;g.dataset.extra='1';select.append(g);}g.append(o);}else{const next=[...select.options].find(x=>Number(x.value)>Number(v));select.insertBefore(o,next||null);}}
@@ -77,6 +94,7 @@ function renderGrid(){
    }
   }
  }
+ if(book.sourceXlsxBytes&&!originalXlsxViewWarned){originalXlsxViewWarned=true;toast(originalXlsxViewStatus);updateOriginalViewMeta();}
  const dFont=book.defaultFont||DEFAULT_FONT,totalW=HEADER_W+MAX_COLS*COL_W,totalH=ROW_H*(MAX_ROWS+1);
  canvas.style.width=`${totalW}px`;canvas.style.height=`${totalH}px`;
  const startR=Math.max(0,Math.floor(vp.scrollTop/ROW_H)-1),startC=Math.max(0,Math.floor(Math.max(0,vp.scrollLeft-HEADER_W)/COL_W)-1);
