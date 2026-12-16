@@ -1,4 +1,5 @@
 import * as XLSX from 'xlsx';
+import { XlsxParser } from 'xlsx-to-js';
 import { colToIndex,indexToCol,decodeRef,encodeRef,expandRange,getCellDisplay,evaluateFormula } from './formulas.js';
 import { saveBook,loadBooks,deleteBook } from './storage.js';
 import { readXlsxStyles } from './xlsx-reader.js';
@@ -16,6 +17,19 @@ const blankSheet=(name='Hoja1')=>({id:uid(),name,cells:{},merges:[],filter:null}
 const blankBook=(name='Libro sin título')=>({id:uid(),name,activeSheetId:null,sheets:[blankSheet()],createdAt:Date.now(),updatedAt:Date.now()});
 let book=blankBook(),sheet=null,selected='A1',zoom=100,history=[],future=[],fileHandle=null,saveTimer=null,toastTimer=null,renderQueued=false,savedBooks=[];
 let filterState=null;
+let originalXlsxParser=null,originalXlsxWorkbook=null,originalXlsxBytes=null;
+async function prepareOriginalXlsxView(){
+  const bytes=book?.sourceXlsxBytes;
+  if(!(bytes instanceof Uint8Array)){originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;return false;}
+  if(originalXlsxBytes===bytes&&originalXlsxWorkbook)return true;
+  try{
+    const parser=new XlsxParser();
+    const buffer=bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+    const parsed=await parser.readFile(buffer,{dense:true,styles:true,drawings:true,skipHiddenRows:false});
+    originalXlsxParser=parser;originalXlsxWorkbook=parsed;originalXlsxBytes=bytes;
+    return true;
+  }catch(error){console.warn('No se pudo preparar la vista fiel del XLSX:',error);originalXlsxParser=null;originalXlsxWorkbook=null;originalXlsxBytes=null;return false;}
+}
 
 function ensureOption(select,value,groupLabel){const v=String(value);if([...select.options].some(o=>o.value===v))return;const o=document.createElement('option');o.value=v;o.textContent=v;if(groupLabel){let g=select.querySelector('optgroup[data-extra]');if(!g){g=document.createElement('optgroup');g.label=groupLabel;g.dataset.extra='1';select.append(g);}g.append(o);}else{const next=[...select.options].find(x=>Number(x.value)>Number(v));select.insertBefore(o,next||null);}}
 function buildFontControls(){$('fontName').innerHTML=FONT_GROUPS.map(g=>`<optgroup label="${escapeHtml(g.label)}">${g.fonts.map(f=>`<option value="${escapeHtml(f.name)}" style="font-family:${escapeHtml(f.css)}">${escapeHtml(f.name)}</option>`).join('')}</optgroup>`).join('');$('fontSize').innerHTML=FONT_SIZES.map(n=>`<option>${n}</option>`).join('');}
@@ -32,8 +46,47 @@ function commit(changes){if(!Object.keys(changes).length)return;snapshot();for(c
 function display(ref){return getCellDisplay(sheet.cells[ref],sheet.cells,ref);}
 function setSelected(ref,focus=true){if(!decodeRef(ref))return;selected=ref.toUpperCase();$('nameBox').textContent=selected;$('formulaInput').value=sheet.cells[selected]?.f??sheet.cells[selected]?.v??'';$('selectionStatus').textContent=`Celda ${selected}`;syncToolbar();const p=decodeRef(selected);const vp=$('gridViewport');const top=(p.r+1)*ROW_H,left=HEADER_W+p.c*COL_W;if(focus){if(top<vp.scrollTop+ROW_H)vp.scrollTop=Math.max(0,top-ROW_H*2);else if(top+ROW_H>vp.scrollTop+vp.clientHeight)vp.scrollTop=top-vp.clientHeight+ROW_H*2;if(left<vp.scrollLeft+HEADER_W)vp.scrollLeft=Math.max(0,left-COL_W);else if(left+COL_W>vp.scrollLeft+vp.clientWidth)vp.scrollLeft=left-vp.clientWidth+COL_W;}renderGrid();}
 function queueRender(){if(renderQueued)return;renderQueued=true;requestAnimationFrame(()=>{renderQueued=false;renderGrid();});}
-function renderGrid(){if(!sheet)return;const vp=$('gridViewport'),canvas=$('gridCanvas'),dFont=book.defaultFont||DEFAULT_FONT;const totalW=HEADER_W+MAX_COLS*COL_W,totalH=ROW_H*(MAX_ROWS+1);canvas.style.width=`${totalW}px`;canvas.style.height=`${totalH}px`;const startR=Math.max(0,Math.floor(vp.scrollTop/ROW_H)-1),startC=Math.max(0,Math.floor(Math.max(0,vp.scrollLeft-HEADER_W)/COL_W)-1);const rows=Math.ceil(vp.clientHeight/ROW_H)+4,cols=Math.ceil(vp.clientWidth/COL_W)+3;const endR=Math.min(MAX_ROWS,startR+rows),endC=Math.min(MAX_COLS,startC+cols);let html=`<table class="sheet-grid" style="${escapeHtml(`position:absolute;top:${startR*ROW_H}px;left:${HEADER_W+startC*COL_W}px;font-family:${fontFamilyCss(dFont.name)};font-size:${cssFontSize(dFont.size)}px`)}"><colgroup><col style="width:${HEADER_W}px">${Array.from({length:endC-startC},()=>`<col style="width:${COL_W}px">`).join('')}</colgroup><thead><tr><th class="corner row-head">⌗</th>`;for(let c=startC;c<endC;c++)html+=`<th data-col="${c}">${indexToCol(c)}</th>`;html+='</tr></thead><tbody>';const fRows=filterState?.sheetId===sheet.id?filterState.visible:null;for(let r=startR;r<endR;r++){if(fRows&&!fRows.has(r))continue;html+=`<tr><th class="row-head" data-row="${r}">${r+1}</th>`;for(let c=startC;c<endC;c++){const ref=encodeRef(r,c),cell=sheet.cells[ref],v=display(ref),isSel=ref===selected,style=cell?.s||{};const css=cellCss(style);
- const cls=[isSel?'selected':'',typeof v==='number'?'num':'',String(v).startsWith('#')?'formula-error':''].join(' ');html+=`<td data-ref="${ref}" class="${cls}" style="${escapeHtml(css)}" title="${cell?.note?escapeHtml(cell.note):''}">${escapeHtml(formatDisplay(v,style))}</td>`;}html+='</tr>';}html+='</tbody></table>';canvas.innerHTML=html;}
+function renderGrid(){
+ if(!sheet)return;
+ const vp=$('gridViewport'),canvas=$('gridCanvas');
+ if(originalXlsxParser&&originalXlsxWorkbook&&book.sourceXlsxBytes===originalXlsxBytes){
+  const index=originalXlsxWorkbook.workSheets.findIndex(item=>item.name===sheet.name);
+  if(index>=0){
+   const parsedSheet=originalXlsxWorkbook.workSheets[index];
+   const dim=String(parsedSheet.dimention||'A1');
+   const endRef=(dim.split(':').pop()||'A1').match(/^([A-Z]+)(\\d+)$/i);
+   const rows=endRef?Number(endRef[2]):0;
+   const letters=endRef?endRef[1].toUpperCase(): 'A';
+   let cols=0;for(const ch of letters)cols=cols*26+ch.charCodeAt(0)-64;
+   if(rows*cols<=100000){
+    canvas.innerHTML=originalXlsxParser.toHTMLSheet(originalXlsxWorkbook,index);
+    canvas.style.width='max-content';canvas.style.height='max-content';canvas.style.minWidth='100%';
+    const table=canvas.querySelector('.xl');
+    if(table){
+     table.classList.add('original-xlsx-grid');
+     for(const td of table.querySelectorAll('[data-ref]')){
+      const ref=td.dataset.ref.toUpperCase();
+      td.textContent=formatDisplay(display(ref),sheet.cells[ref]?.s||{});
+      td.classList.toggle('selected',ref===selected);
+     }
+     return;
+    }
+   }else if(!book.originalViewLimitWarned){
+    book.originalViewLimitWarned=true;
+    toast('Este libro es muy grande para la vista fiel en el móvil; se abrirá en la cuadrícula ligera. El XLSX original no se modifica.');
+   }
+  }
+ }
+ const dFont=book.defaultFont||DEFAULT_FONT,totalW=HEADER_W+MAX_COLS*COL_W,totalH=ROW_H*(MAX_ROWS+1);
+ canvas.style.width=`${totalW}px`;canvas.style.height=`${totalH}px`;
+ const startR=Math.max(0,Math.floor(vp.scrollTop/ROW_H)-1),startC=Math.max(0,Math.floor(Math.max(0,vp.scrollLeft-HEADER_W)/COL_W)-1);
+ const rows=Math.ceil(vp.clientHeight/ROW_H)+4,cols=Math.ceil(vp.clientWidth/COL_W)+3,endR=Math.min(MAX_ROWS,startR+rows),endC=Math.min(MAX_COLS,startC+cols);
+ let html=`<table class="sheet-grid" style="${escapeHtml(`position:absolute;top:${startR*ROW_H}px;left:${HEADER_W+startC*COL_W}px;font-family:${fontFamilyCss(dFont.name)};font-size:${cssFontSize(dFont.size)}px`)}"><colgroup><col style="width:${HEADER_W}px">${Array.from({length:endC-startC},()=>`<col style="width:${COL_W}px">`).join('')}</colgroup><thead><tr><th class="corner row-head">⌗</th>`;
+ for(let c=startC;c<endC;c++)html+=`<th data-col="${c}">${indexToCol(c)}</th>`;
+ html+='</tr></thead><tbody>';const fRows=filterState?.sheetId===sheet.id?filterState.visible:null;
+ for(let r=startR;r<endR;r++){if(fRows&&!fRows.has(r))continue;html+=`<tr><th class="row-head" data-row="${r}">${r+1}</th>`;for(let c=startC;c<endC;c++){const ref=encodeRef(r,c),cell=sheet.cells[ref],v=display(ref),isSel=ref===selected,style=cell?.s||{},cls=[isSel?'selected':'',typeof v==='number'?'num':'',String(v).startsWith('#')?'formula-error':''].join(' ');html+=`<td data-ref="${ref}" class="${cls}" style="${escapeHtml(cellCss(style))}" title="${cell?.note?escapeHtml(cell.note):''}">${escapeHtml(formatDisplay(v,style))}</td>`;}html+='</tr>';}
+ html+='</tbody></table>';canvas.innerHTML=html;
+}
 function safeColor(c){return /^#[0-9a-f]{6}$/i.test(c||'')?c:null;}
 function cellCss(style){let css='';const color=safeColor(style.color),fill=safeColor(style.fill);if(style.fontName)css+=`font-family:${fontFamilyCss(style.fontName)};`;if(style.fontSize>0)css+=`font-size:${cssFontSize(style.fontSize)}px;`;if(color)css+=`color:${color};`;if(fill)css+=`background:${fill};`;if(['left','center','right'].includes(style.align))css+=`text-align:${style.align};`;if(style.bold)css+='font-weight:800;';if(style.italic)css+='font-style:italic;';if(style.underline)css+='text-decoration:underline;';const sides=style.border===true?'lrtb':typeof style.border==='string'?style.border:'';for(const [k,side] of [['l','left'],['r','right'],['t','top'],['b','bottom']])if(sides.includes(k))css+=`border-${side}:1px solid #a88a45;`;return css;}
 function escapeHtml(s){return String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
@@ -69,8 +122,8 @@ async function exportCsv(){const bounds=getUsedBounds(),rows=[];for(let r=0;r<=b
 async function saveCurrentFile(){if(fileHandle&&/\.xlsx$/i.test(fileHandle.name)){if(!confirm('Vas a sobrescribir el XLSX original. Se conservan datos, fórmulas, fuentes y formatos básicos; macros, gráficos, tablas dinámicas y otros objetos avanzados no. ¿Continuar?'))return;try{const bytes=await exportWorkbook();const writable=await fileHandle.createWritable();await writable.write(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));await writable.close();toast('Cambios guardados en el archivo seleccionado.');return;}catch(e){console.warn(e);toast('No se pudo sobrescribir el archivo; se abrirá Guardar como.');}}await saveAsWithPicker();}
 async function saveAsWithPicker(){if(window.showSaveFilePicker){try{const handle=await window.showSaveFilePicker({suggestedName:`${safeName(book.name)}.xlsx`,types:[{description:'Libro Excel',accept:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx']}}]});const bytes=await exportWorkbook();const writable=await handle.createWritable();await writable.write(new Blob([bytes],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));await writable.close();fileHandle=handle;toast('Libro guardado en la ubicación elegida.');return;}catch(e){if(e.name==='AbortError')return;console.warn(e);}}await exportXlsx();}
 function openFilePicker(){if(window.showOpenFilePicker){window.showOpenFilePicker({multiple:false,types:[{description:'Libros de cálculo',accept:{'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet':['.xlsx'],'application/vnd.ms-excel':['.xls','.xlsm','.xlsb'],'application/vnd.oasis.opendocument.spreadsheet':['.ods'],'text/csv':['.csv','.tsv'],'text/plain':['.txt']}}]}).then(async handles=>{fileHandle=handles[0];const file=await fileHandle.getFile();await importFile(file);}).catch(()=>{});}else{fileHandle=null;$('fileInput').click();}}
-async function importFile(file){try{toast(`Leyendo ${file.name}…`);const data=await file.arrayBuffer();const wb=XLSX.read(data,{type:'array',cellDates:true,cellNF:true,cellStyles:true});if(!wb.SheetNames.length)throw new Error('El archivo no contiene hojas legibles.');let styleInfo=null,stylesFailed=false;if(new Uint8Array(data,0,2).join()==='80,75'){try{styleInfo=await readXlsxStyles(data);}catch(e){console.warn('No se pudieron leer los estilos',e);stylesFailed=true;}}const sheets=wb.SheetNames.map(n=>fromSheetJS(wb.Sheets[n],n,styleInfo?.sheets[n]));book={id:uid(),name:file.name.replace(/\.[^.]+$/,''),activeSheetId:sheets[0].id,sheets,createdAt:Date.now(),updatedAt:Date.now(),sourceName:file.name,...(styleInfo?{defaultFont:styleInfo.defaultFont}:{}),...(/\.xlsx$/i.test(file.name)?{sourceXlsxBytes:new Uint8Array(data),sourceXlsxSnapshot:Object.fromEntries(sheets.map(s=>[s.name,clone(s.cells)]))}:{})};sheet=sheets[0];history=[];future=[];renderBook();scheduleSave();toast(stylesFailed?`Importado: ${sheets.length} hoja(s), pero este navegador no pudo leer las fuentes y estilos.`:`Importado: ${sheets.length} hoja(s). Se conservará el paquete original al exportar.`);if(/\.xlsm$/i.test(file.name))setTimeout(()=>toast('Aviso: las macros VBA no se ejecutan ni se conservan al exportar a XLSX.'),900);}catch(e){console.error(e);toast(`No se pudo abrir el archivo: ${e.message}`);}}
-function renderBook(){sheet=currentSheet();registerBookFonts();$('bookName').value=book.name;$('bookMeta').textContent=`${book.sheets.length} hoja(s) · Guardado automáticamente en este dispositivo`;renderTabs();renderGrid();setSelected('A1',false);}
+async function importFile(file){try{toast(`Leyendo ${file.name}…`);const data=await file.arrayBuffer();const wb=XLSX.read(data,{type:'array',cellDates:true,cellNF:true,cellStyles:true});if(!wb.SheetNames.length)throw new Error('El archivo no contiene hojas legibles.');let styleInfo=null,stylesFailed=false;if(new Uint8Array(data,0,2).join()==='80,75'){try{styleInfo=await readXlsxStyles(data);}catch(e){console.warn('No se pudieron leer los estilos',e);stylesFailed=true;}}const sheets=wb.SheetNames.map(n=>fromSheetJS(wb.Sheets[n],n,styleInfo?.sheets[n]));book={id:uid(),name:file.name.replace(/\.[^.]+$/,''),activeSheetId:sheets[0].id,sheets,createdAt:Date.now(),updatedAt:Date.now(),sourceName:file.name,...(styleInfo?{defaultFont:styleInfo.defaultFont}:{}),...(/\.xlsx$/i.test(file.name)?{sourceXlsxBytes:new Uint8Array(data),sourceXlsxSnapshot:Object.fromEntries(sheets.map(s=>[s.name,clone(s.cells)]))}:{})};sheet=sheets[0];history=[];future=[];await prepareOriginalXlsxView();renderBook();scheduleSave();toast(stylesFailed?`Importado: ${sheets.length} hoja(s), pero este navegador no pudo leer las fuentes y estilos.`:`Importado: ${sheets.length} hoja(s). Se conservará el paquete original al exportar.`);if(/\.xlsm$/i.test(file.name))setTimeout(()=>toast('Aviso: las macros VBA no se ejecutan ni se conservan al exportar a XLSX.'),900);}catch(e){console.error(e);toast(`No se pudo abrir el archivo: ${e.message}`);}}
+function renderBook(){sheet=currentSheet();registerBookFonts();$('bookName').value=book.name;$('bookMeta').textContent=`${book.sheets.length} hoja(s) · Guardado automáticamente en este dispositivo`;renderTabs();renderGrid();setSelected('A1',false);if(book.sourceXlsxBytes&&originalXlsxBytes!==book.sourceXlsxBytes)prepareOriginalXlsxView().then(()=>renderGrid());}
 function newBook(){if(!confirm('¿Crear un libro nuevo? El actual seguirá guardado en este dispositivo.'))return;book=blankBook();sheet=currentSheet();history=[];future=[];fileHandle=null;renderBook();scheduleSave();}
 function sumAbove(){const p=decodeRef(selected),col=indexToCol(p.c);let start=p.r-1;while(start>=0&&sheet.cells[encodeRef(start,p.c)])start--;start++;if(start>=p.r){toast('No hay valores arriba para sumar.');return;}commit({[selected]:`=SUM(${col}${start+1}:${col}${p.r})`});setSelected(selected,false);}
 function sortColumn(desc=false){const p=decodeRef(selected),col=p.c;let end=p.r;while(end+1<MAX_ROWS&&sheet.cells[encodeRef(end+1,col)])end++;let start=0;while(start<end&&!sheet.cells[encodeRef(start,col)])start++;if(end<=start){toast('No hay suficientes datos en esta columna.');return;}const rows=[];for(let r=start;r<=end;r++){const row={};for(const [ref,cell]of Object.entries(sheet.cells)){const q=decodeRef(ref);if(q.r===r)row[q.c]=clone(cell);}rows.push(row);}rows.sort((a,b)=>{const x=a[col]?.v??'',y=b[col]?.v??'';const nx=Number(x),ny=Number(y);const cmp=Number.isFinite(nx)&&Number.isFinite(ny)?nx-ny:String(x).localeCompare(String(y),'es',{numeric:true,sensitivity:'base'});return desc?-cmp:cmp;});snapshot();for(let r=start;r<=end;r++)for(const ref of Object.keys(sheet.cells)){const q=decodeRef(ref);if(q.r===r)delete sheet.cells[ref];}rows.forEach((row,i)=>Object.entries(row).forEach(([c,cell])=>sheet.cells[encodeRef(start+i,Number(c))]=cell));renderGrid();scheduleSave();toast('Rango ordenado.');}
