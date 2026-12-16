@@ -58,6 +58,7 @@ function patchSheet(xml, sheet, originalCells = {}) {
   const additions = [...pending].filter(([, cell]) =>
     cell && (cell.f || (cell.v !== undefined && cell.v !== null && cell.v !== '') || cell.s)
   );
+  if (additions.some(([, cell]) => cell?.s)) throw new Error('No se puede asignar todavía un estilo nuevo a una celda nueva en un XLSX importado. El original permanece intacto.');
   const byRow = new Map();
   for (const [ref, cell] of additions) {
     const row = Number((/\d+$/.exec(ref) || [])[0]);
@@ -80,6 +81,7 @@ function patchSheet(xml, sheet, originalCells = {}) {
 }
 
 export async function preserveXlsx(originalBytes, book) {
+  if (book.sourceStructureChanged) throw new Error('Se insertaron o eliminaron filas/columnas. Esta operación estructural todavía no se puede exportar con seguridad sobre el XLSX original. El archivo fuente permanece intacto.');
   const zip = await readZip(originalBytes);
   const workbookXml = await zip.text('xl/workbook.xml');
   const relsXml = await zip.text('xl/_rels/workbook.xml.rels');
