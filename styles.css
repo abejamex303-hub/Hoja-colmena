@@ -17,3 +17,8 @@
 .statusbar{gap:6px;font-size:10px;min-height:20px}.statusbar button{min-height:20px;padding:0 6px}
 .assistant-panel{right:6px;bottom:30px;width:min(310px,calc(100vw - 12px))}.sheet-status{display:none}}
 #fontName{width:190px;max-width:190px}#fontSize{width:62px}
+
+/* Vista de libros XLSX importados: respeta dimensiones, combinaciones y dibujos del documento. */
+.original-xlsx-grid{border-collapse:collapse;table-layout:fixed;color:#222;background:#fff;}
+.original-xlsx-grid td.selected{outline:2px solid #d89c00;outline-offset:-2px;position:relative;z-index:3;}
+.original-xlsx-grid td{cursor:cell;}
