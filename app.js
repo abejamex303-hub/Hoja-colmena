@@ -54,7 +54,7 @@ function renderGrid(){
   if(index>=0){
    const parsedSheet=originalXlsxWorkbook.workSheets[index];
    const dim=String(parsedSheet.dimention||'A1');
-   const endRef=(dim.split(':').pop()||'A1').match(/^([A-Z]+)(\\d+)$/i);
+   const endRef=(dim.split(':').pop()||'A1').match(/^([A-Z]+)(\d+)$/i);
    const rows=endRef?Number(endRef[2]):0;
    const letters=endRef?endRef[1].toUpperCase(): 'A';
    let cols=0;for(const ch of letters)cols=cols*26+ch.charCodeAt(0)-64;
