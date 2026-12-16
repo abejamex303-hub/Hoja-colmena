@@ -86,12 +86,22 @@ function renderGrid(){
       td.textContent=formatDisplay(display(ref),sheet.cells[ref]?.s||{});
       td.classList.toggle('selected',ref===selected);
      }
+     originalXlsxViewStatus='Vista original activa · '+(parsedSheet.drawings?.filter(d=>d.type==='image').length||0)+' imagen(es) · '+(parsedSheet.drawings?.length||0)+' objeto(s)';
+     updateOriginalViewMeta();
      return;
+    }else{
+     originalXlsxViewStatus='El lector generó HTML, pero no encontró la tabla de la hoja.';
+     console.error('[Hoja Colmena] No se encontró .xl en el HTML generado.');
     }
    }else if(!book.originalViewLimitWarned){
+    originalXlsxViewStatus='La hoja supera el límite de 100.000 celdas para la vista fiel en móvil.';
+    updateOriginalViewMeta();
     book.originalViewLimitWarned=true;
     toast('Este libro es muy grande para la vista fiel en el móvil; se abrirá en la cuadrícula ligera. El XLSX original no se modifica.');
    }
+  }else{
+   originalXlsxViewStatus='No coincide el nombre de la hoja de la app con las hojas leídas del XLSX: '+sheet.name;
+   console.error('[Hoja Colmena] Hoja no encontrada en lector original.',{appSheet:sheet.name,parsedSheets:originalXlsxWorkbook.workSheets.map(x=>x.name)});
   }
  }
  if(book.sourceXlsxBytes&&!originalXlsxViewWarned){originalXlsxViewWarned=true;toast(originalXlsxViewStatus);updateOriginalViewMeta();}
