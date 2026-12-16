@@ -1,8 +1,101 @@
-import {readZip,writeZip} from './zip.js';
-import {escapeXml,parseXml,children} from './xml.js';
-import {normalizeFormulaForExport} from './xlsx-writer.js';
-const resolve=(base,target)=>{if(target.startsWith('/'))return target.slice(1);const p=base.split('/');p.pop();for(const x of target.split('/')){if(x==='..')p.pop();else if(x&&x!=='.')p.push(x);}return p.join('/')};
-const get=(s,k)=>new RegExp('(?:^|\\s)'+k+'="([^"]*)"').exec(s)?.[1]??'';
-function cellXml(ref,c,old=''){const a=new Map([...old.matchAll(/([\\w:.-]+)="([^"]*)"/g)].map(m=>[m[1],m[2]]));a.set('r',ref);a.delete('t');let b='';if(c?.f){b+='<f>'+escapeXml(normalizeFormulaForExport(c.f))+'</f>';if(c.v!==undefined)b+='<v>'+escapeXml(c.v)+'</v>';}else if(typeof c?.v==='boolean'){a.set('t','b');b='<v>'+(c.v?1:0)+'</v>';}else if(typeof c?.v==='number')b='<v>'+c.v+'</v>';else if(c?.v!==undefined&&c.v!==null&&c.v!==''){a.set('t','inlineStr');b='<is><t xml:space="preserve">'+escapeXml(c.v)+'</t></is>';}return '<c'+[...a].map(([k,v])=>' '+k+'="'+escapeXml(v)+'"').join('')+(b?'>'+b+'</c>':'/>');}
-function patch(xml,sheet){const m=/<sheetData\\b([^>]*)>([\\s\\S]*?)<\\/sheetData>/.exec(xml);if(!m)throw Error('No se encontró sheetData');const cells=new Map(Object.entries(sheet.cells||{}));let body=m[2];body=body.replace(/<row\\b([^>]*)>([\\s\\S]*?)<\\/row>/g,(whole,ra,rb)=>{const next=rb.replace(/<c\\b([^>]*?)(?:\\/>|>([\\s\\S]*?)<\\/c>)/g,(old,a)=>{const ref=get(a,'r');if(!ref)return old;if(!cells.has(ref))return old; // Las celdas no representadas por el editor se conservan intactas.const c=cells.get(ref);cells.delete(ref);return cellXml(ref,c,a);});return '<row'+ra+'>'+next+'</row>';});const add=[...cells].filter(([,c])=>c&&(c.f||c.v!==undefined&&c.v!==''||c.s));const groups=new Map();for(const [ref,c] of add){const row=Number((/\\d+$/.exec(ref)||[])[0]);groups.set(row,[...(groups.get(row)||[]),cellXml(ref,c)]);}for(const [row,xmlCells] of groups){const rx=new RegExp('<row\\b([^>]*\\br="'+row+'"[^>]*)>([\\s\\S]*?)<\\/row>');const hit=rx.exec(body);if(hit)body=body.replace(hit[0],'<row'+hit[1]+hit[2]+xmlCells.join('')+'</row>');else body+='<row r="'+row+'">'+xmlCells.join('')+'</row>';}return xml.slice(0,m.index)+'<sheetData'+m[1]+'>'+body+'</sheetData>'+xml.slice(m.index+m[0].length);}
-export async function preserveXlsx(bytes,book){const z=await readZip(bytes),w=await z.text('xl/workbook.xml'),r=await z.text('xl/_rels/workbook.xml.rels');if(!w||!r)throw Error('Paquete XLSX no válido');const rel={};for(const x of children(parseXml(r),'Relationship'))rel[x.a.Id]=resolve('xl/workbook.xml',x.a.Target);const root=parseXml(w),sheets=children(children(root,'sheets')[0],'sheet'),changed=new Map();for(const x of sheets){const model=book.sheets.find(s=>s.name===x.a.name),path=rel[x.a.id];if(model&&path){const raw=await z.text(path);if(raw)changed.set(path,patch(raw,model));}}const files=[];for(const name of z.names())files.push({name,data:changed.has(name)?changed.get(name):await z.read(name)});return writeZip(files);}
+import { readZip, writeZip } from './zip.js';
+import { escapeXml, parseXml, children } from './xml.js';
+import { normalizeFormulaForExport } from './xlsx-writer.js';
+
+const resolvePath = (base, target) => {
+  if (target.startsWith('/')) return target.slice(1);
+  const parts = base.split('/'); parts.pop();
+  for (const part of target.split('/')) {
+    if (part === '..') parts.pop();
+    else if (part && part !== '.') parts.push(part);
+  }
+  return parts.join('/');
+};
+const attr = (source, name) => new RegExp('(?:^|\\s)' + name + '="([^"]*)"').exec(source)?.[1] ?? '';
+
+function serializeCell(ref, cell, originalAttrs = '') {
+  const attrs = new Map([...originalAttrs.matchAll(/([\w:.-]+)="([^"]*)"/g)].map(m => [m[1], m[2]]));
+  attrs.set('r', ref);
+  attrs.delete('t');
+  let body = '';
+  if (cell?.f) {
+    body = '<f>' + escapeXml(normalizeFormulaForExport(cell.f)) + '</f>';
+    if (cell.v !== undefined && cell.v !== null) body += '<v>' + escapeXml(cell.v) + '</v>';
+  } else if (typeof cell?.v === 'boolean') {
+    attrs.set('t', 'b'); body = '<v>' + (cell.v ? 1 : 0) + '</v>';
+  } else if (typeof cell?.v === 'number' && Number.isFinite(cell.v)) {
+    body = '<v>' + cell.v + '</v>';
+  } else if (cell?.v !== undefined && cell.v !== null && cell.v !== '') {
+    attrs.set('t', 'inlineStr');
+    body = '<is><t xml:space="preserve">' + escapeXml(cell.v) + '</t></is>';
+  }
+  const encodedAttrs = [...attrs].map(([key, value]) => ' ' + key + '="' + escapeXml(value) + '"').join('');
+  return body ? '<c' + encodedAttrs + '>' + body + '</c>' : '<c' + encodedAttrs + '/>';
+}
+
+function patchSheet(xml, sheet) {
+  const match = /<sheetData\b([^>]*)>([\s\S]*?)<\/sheetData>/.exec(xml);
+  if (!match) throw new Error('La hoja no contiene sheetData.');
+  const pending = new Map(Object.entries(sheet.cells || {}));
+  let body = match[2];
+
+  body = body.replace(/<row\b([^>]*)>([\s\S]*?)<\/row>/g, (whole, rowAttrs, rowBody) => {
+    const patched = rowBody.replace(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (oldCell, attrs) => {
+      const ref = attr(attrs, 'r');
+      if (!ref || !pending.has(ref)) return oldCell; // No se destruyen celdas que el editor no modela.
+      const cell = pending.get(ref);
+      pending.delete(ref);
+      return serializeCell(ref, cell, attrs);
+    });
+    return '<row' + rowAttrs + '>' + patched + '</row>';
+  });
+
+  const additions = [...pending].filter(([, cell]) =>
+    cell && (cell.f || (cell.v !== undefined && cell.v !== null && cell.v !== '') || cell.s)
+  );
+  const byRow = new Map();
+  for (const [ref, cell] of additions) {
+    const row = Number((/\d+$/.exec(ref) || [])[0]);
+    const list = byRow.get(row) || [];
+    list.push({ ref, cell });
+    byRow.set(row, list);
+  }
+  for (const [row, items] of byRow) {
+    const newCells = items.map(item => serializeCell(item.ref, item.cell)).join('');
+    const rowPattern = new RegExp('<row\\b([^>]*\\br="' + row + '"[^>]*)>([\\s\\S]*?)<\\/row>');
+    const existing = rowPattern.exec(body);
+    if (existing) {
+      body = body.replace(existing[0], '<row' + existing[1] + existing[2] + newCells + '</row>');
+    } else {
+      body += '<row r="' + row + '">' + newCells + '</row>';
+    }
+  }
+  return xml.slice(0, match.index) + '<sheetData' + match[1] + '>' + body + '</sheetData>' +
+    xml.slice(match.index + match[0].length);
+}
+
+export async function preserveXlsx(originalBytes, book) {
+  const zip = await readZip(originalBytes);
+  const workbookXml = await zip.text('xl/workbook.xml');
+  const relsXml = await zip.text('xl/_rels/workbook.xml.rels');
+  if (!workbookXml || !relsXml) throw new Error('El paquete no es un XLSX compatible.');
+  const relationships = {};
+  for (const rel of children(parseXml(relsXml), 'Relationship')) {
+    relationships[rel.a.Id] = resolvePath('xl/workbook.xml', rel.a.Target);
+  }
+  const workbook = parseXml(workbookXml);
+  const sheetNodes = children(children(workbook, 'sheets')[0], 'sheet');
+  const replacements = new Map();
+  for (const node of sheetNodes) {
+    const path = relationships[node.a.id];
+    const model = book.sheets.find(sheet => sheet.name === node.a.name);
+    if (!path || !model) continue;
+    const source = await zip.text(path);
+    if (source) replacements.set(path, patchSheet(source, model));
+  }
+  const files = [];
+  for (const name of zip.names()) {
+    files.push({ name, data: replacements.has(name) ? replacements.get(name) : await zip.read(name) });
+  }
+  return writeZip(files);
+}
