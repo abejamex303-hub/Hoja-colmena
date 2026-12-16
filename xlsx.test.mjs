@@ -83,3 +83,19 @@ assert.match(await files.text('xl/sharedStrings.xml'), /a &amp; &lt;b&gt; &quot;
 
 assert.equal(await readXlsxStyles(await writeZip([{ name: 'x.txt', data: 'no soy xlsx' }])), null);
 console.log(`OK: ${ALL.length} fuentes, ida y vuelta de estilos, ZIP, XML y fórmulas`);
+
+import { preserveXlsx } from './xlsx-preserve.js';
+// Preservación del paquete: una edición de celdas no debe borrar recursos OOXML ajenos a la cuadrícula.
+const originalZip = await readZip(bytes);
+const packageFiles = [];
+for (const name of originalZip.names()) packageFiles.push({ name, data: await originalZip.read(name) });
+packageFiles.push({ name: 'xl/media/colmena-test.bin', data: new Uint8Array([0, 1, 2, 255]) });
+const withAsset = await writeZip(packageFiles);
+const changedCells = { ...cells, A1: { ...cells.A1, v: 'valor editado' }, Z30: { v: 'celda nueva' } };
+const preserved = await preserveXlsx(withAsset, { sheets: [{ name: 'Fuentes', cells: changedCells }, { name: 'Fuentes (2)', cells: book.sheets[1].cells }], sourceXlsxSnapshot: { Fuentes: cells, 'Fuentes (2)': book.sheets[1].cells } });
+const preservedZip = await readZip(preserved);
+assert.deepEqual([...await preservedZip.read('xl/media/colmena-test.bin')], [0, 1, 2, 255], 'se conservan recursos binarios originales');
+const preservedSheet = await preservedZip.text('xl/worksheets/sheet1.xml');
+assert.match(preservedSheet, /valor editado/);
+assert.match(preservedSheet, /r="Z30"/);
+assert.match(preservedSheet, /r="A2"/, 'las celdas no representadas por el editor se conservan');
