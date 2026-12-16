@@ -33,7 +33,8 @@ function serializeCell(ref, cell, originalAttrs = '') {
   return body ? '<c' + encodedAttrs + '>' + body + '</c>' : '<c' + encodedAttrs + '/>';
 }
 
-function patchSheet(xml, sheet) {
+function sameCell(a,b) { if (!a || !b) return a === b; return a.v === b.v && a.f === b.f && JSON.stringify(a.s || null) === JSON.stringify(b.s || null); }
+function patchSheet(xml, sheet, originalCells = {}) {
   const match = /<sheetData\b([^>]*)>([\s\S]*?)<\/sheetData>/.exec(xml);
   if (!match) throw new Error('La hoja no contiene sheetData.');
   const pending = new Map(Object.entries(sheet.cells || {}));
@@ -42,10 +43,14 @@ function patchSheet(xml, sheet) {
   body = body.replace(/<row\b([^>]*)>([\s\S]*?)<\/row>/g, (whole, rowAttrs, rowBody) => {
     const patched = rowBody.replace(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g, (oldCell, attrs) => {
       const ref = attr(attrs, 'r');
-      if (!ref || !pending.has(ref)) return oldCell; // No se destruyen celdas que el editor no modela.
-      const cell = pending.get(ref);
+      if (!ref) return oldCell;
+      const current = pending.get(ref);
+      const original = originalCells[ref];
+      if (current && sameCell(current, original)) { pending.delete(ref); return oldCell; }
+      if (!current && original === undefined) return oldCell;
+      if (current && JSON.stringify(current.s || null) !== JSON.stringify(original?.s || null)) throw new Error('Se modificó el formato de ' + ref + ', pero todavía no hay un mapeo seguro de estilos XLSX. El original no se sobrescribió.');
       pending.delete(ref);
-      return serializeCell(ref, cell, attrs);
+      return serializeCell(ref, current || {}, attrs);
     });
     return '<row' + rowAttrs + '>' + patched + '</row>';
   });
@@ -89,9 +94,11 @@ export async function preserveXlsx(originalBytes, book) {
   for (const node of sheetNodes) {
     const path = relationships[node.a.id];
     const model = book.sheets.find(sheet => sheet.name === node.a.name);
+    const expectedNames = sheetNodes.map(x => x.a.name);
+    if (book.sheets.length !== expectedNames.length || expectedNames.some(name => !book.sheets.some(s => s.name === name))) throw new Error('Se cambió la cantidad o el nombre de las hojas. La exportación estructural se bloquea para no perder contenido del libro original.');
     if (!path || !model) continue;
     const source = await zip.text(path);
-    if (source) replacements.set(path, patchSheet(source, model));
+    if (source) replacements.set(path, patchSheet(source, model, book.sourceXlsxSnapshot?.[node.a.name] || {}));
   }
   const files = [];
   for (const name of zip.names()) {
