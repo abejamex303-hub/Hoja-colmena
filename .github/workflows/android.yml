@@ -3,7 +3,7 @@ name: Construir Hoja Colmena (Web + Android)
 
 on:
   push:
-    branches: [main, feature/xlsx-fidelity-preservation]
+    branches: [main]
   workflow_dispatch:
 
 permissions:

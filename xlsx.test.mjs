@@ -97,4 +97,4 @@ assert.deepEqual([...await preservedZip.read('xl/media/colmena-test.bin')], [0, 
 const preservedSheet = await preservedZip.text('xl/worksheets/sheet1.xml');
 assert.match(preservedSheet, /valor editado/);
 assert.match(preservedSheet, /r="Z30"/);
-assert.doesNotMatch(preservedSheet, /r="A2"/, 'las celdas eliminadas se retiran');
+assert.match(preservedSheet, /r="A2"/, 'las celdas no representadas por el editor se conservan');
